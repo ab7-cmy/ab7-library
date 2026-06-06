@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ab7 Book Space & Importer Library</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <!-- React and ReactDOM Libraries -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <!-- Babel to compile JSX on the fly -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen selection:bg-emerald-500 selection:text-white">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // Default seed books if storage is clean
+        const defaultBooks = [
+            { id: "1", title: "Clean Code", author: "Robert C. Martin", genre: "Fiction", year: 2008, rating: 5, description: "A handbook of agile software craftsmanship detailing pristine code principles." },
+            { id: "2", title: "Dune", author: "Frank Herbert", genre: "Science Fiction", year: 1965, rating: 5, description: "Set on the desert planet Arrakis, a stunning epic of politics, mysticism, and survival." },
+            { id: "3", title: "The Hobbit", author: "J.R.R. Tolkien", genre: "Fantasy", year: 1937, rating: 5, description: "Brave Bilbo Baggins journeys across Middle-earth to reclaim a stolen treasure treasure." }
+        ];
+
+        const defaultGenres = ['All', 'Fiction', 'Science Fiction', 'Mystery', 'Biography', 'Fantasy', 'Self-Help', 'History'];
+
+        function App() {
+            const [books, setBooks] = useState(() => {
+                const saved = localStorage.getItem('ab7_books');
+                return saved ? JSON.parse(saved) : defaultBooks;
+            });
+
+            const [searchQuery, setSearchQuery] = useState('');
+            const [selectedGenre, setSelectedGenre] = useState('All');
+            const [selectedBook, setSelectedBook] = useState(null);
+            const [notification, setNotification] = useState(null);
+
+            // Admin Panel states
+            const [isAdmin, setIsAdmin] = useState(false);
+            const [showAdminLogin, setShowAdminLogin] = useState(false);
+            const [passcodeInput, setPasscodeInput] = useState('');
+            const [showImporterModal, setShowImporterModal] = useState(false);
+            
+            // File Attachment & Processing states
+            const [parsedBooks, setParsedBooks] = useState([]);
+            const [fileName, setFileName] = useState('');
+            const [errorLog, setErrorLog] = useState('');
+
+            useEffect(() => {
+                localStorage.setItem('ab7_books', JSON.stringify(books));
+            }, [books]);
+
+            const triggerNotification = (message, type = 'success') => {
+                setNotification({ message, type });
+                setTimeout(() => setNotification(null), 3500);
+            };
+
+            const handleAdminVerify = (e) => {
+                e.preventDefault();
+                if (passcodeInput.trim() === 'ab7admin') {
+                    setIsAdmin(true);
+                    setShowAdminLogin(false);
+                    setPasscodeInput('');
+                    triggerNotification("Admin mode activated!", "success");
+                } else {
+                    triggerNotification("Wrong passcode. Try 'ab7admin'", "error");
+                }
+            };
+
+            // Handle file attachments directly on mobile file picker
+            const handleFileUpload = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                setFileName(file.name);
+                setErrorLog('');
+                const reader = new FileReader();
+
+                reader.onload = (event) => {
+                    const text = event.target.result;
+                    try {
+                        if (file.name.endsWith('.json')) {
+                            // JSON Parser
+                            const data = JSON.parse(text);
+                            const list = Array.isArray(data) ? data : [data];
+                            validateAndSetBooks(list);
+                        } else if (file.name.endsWith('.csv')) {
+                            // CSV Parser 
+                            const lines = text.split('\n');
+                            const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+                            const list = [];
+
+                            for (let i = 1; i < lines.length; i++) {
+                                if (!lines[i].trim()) continue;
+                                const currentline = lines[i].split(',');
+                                const obj = {};
+                                headers.forEach((header, index) => {
+                                    obj[header] = currentline[index]?.trim();
+                                });
+                                list.push(obj);
+                            }
+                            validateAndSetBooks(list);
+                        } else {
+                            setErrorLog("Unsupported file layout. Please select a .json or .csv file format.");
+                        }
+                    } catch (err) {
+                        setErrorLog("Failed to parse file structural format: " + err.message);
+                    }
+                };
+                reader.readAsText(file);
+            };
+
+            const validateAndSetBooks = (rawList) => {
+                const cleanList = rawList.map((item, index) => ({
+                    id: 'imported-' + Date.now() + '-' + index,
+                    title: item.title || item.Title || 'Untitled Book',
+                    author: item.author || item.Author || 'Unknown Author',
+                    genre: item.genre || item.Genre || 'Fiction',
+                    year: Number(item.year || item.Year) || new Date().getFullYear(),
+                    rating: Number(item.rating || item.Rating) || 5,
+                    description: item.description || item.Description || 'No description template provided.',
+                    coverUrl: item.coverUrl || item.coverurl || ''
+                }));
+
+                setParsedBooks(cleanList);
+                triggerNotification(`Parsed ${cleanList.length} books from file!`, 'info');
+            };
+
+            const saveImportedBooks = () => {
+                if (parsedBooks.length === 0) return;
+                setBooks(prev => [...parsedBooks, ...prev]);
+                triggerNotification(`Successfully published ${parsedBooks.length} books into ab7!`);
+                setParsedBooks([]);
+                setFileName('');
+                setShowImporterModal(false);
+            };
+
+            const deleteBook = (id, title) => {
+                setBooks(prev => prev.filter(b => b.id !== id));
+                triggerNotification(`"${title}" removed from catalog.`);
+                if (selectedBook?.id === id) setSelectedBook(null);
+            };
+
+            const filteredBooks = books.filter(b => {
+                const matchSearch = b.title.toLowerCase().includes(searchQuery.toLowerCase()) || b.author.toLowerCase().includes(searchQuery.toLowerCase());
+                const matchGenre = selectedGenre === 'All' || b.genre === selectedGenre;
+                return matchSearch && matchGenre;
+            });
+
+            return (
+                <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
+                    {/* Toast */}
+                    {notification && (
+                        <div className={`fixed top-5 right-5 z-50 flex items-center gap-3 px-5 py-4 rounded-xl shadow-2xl border transition-all ${
+                            notification.type === 'error' ? 'bg-rose-950 border-rose-500 text-rose-200' : 'bg-emerald-950 border-emerald-500 text-emerald-200'
+                        }`}>
+                            <span className="font-semibold text-sm">{notification.message}</span>
+                        </div>
+                    )}
+
+                    {/* Header */}
+                    <header className="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-4">
+                        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                                    <span className="font-black text-xl text-slate-950 tracking-tighter">ab7</span>
+                                </div>
+                                <div>
+                                    <h1 className="text-xl font-bold bg-gradient-to-r from-emerald-400 to-teal-300 bg-clip-text text-transparent">ab7 Library</h1>
+                                    <p className="text-[10px] text-emerald-400 font-mono">● LOCAL SANDBOX ACCESS ACTIVE</p>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 w-full sm:w-auto">
+                                <input
+                                    type="text"
+                                    placeholder="Search library..."
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    className="w-full sm:w-48 px-3 py-1.5 bg-slate-850 border border-slate-750 rounded-xl text-xs focus:outline-none focus:border-emerald-500"
+                                />
+                                {isAdmin ? (
+                                    <div className="flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-1">
+                                        <button onClick={() => setShowImporterModal(true)} className="bg-emerald-500 text-slate-950 font-bold text-[11px] px-2.5 py-1 rounded-lg">
+                                            Attach File
+                                        </button>
+                                        <button onClick={() => setIsAdmin(false)} className="text-emerald-400 text-[11px] px-2 font-medium">Exit</button>
+                                    </div>
+                                ) : (
+                                    <button onClick={() => setShowAdminLogin(true)} className="bg-slate-800 border border-slate-700 text-xs font-semibold px-3 py-1.5 rounded-xl whitespace-nowrap">
+                                        Admin Access
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* Content Section */}
+                    <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 flex flex-col md:flex-row gap-6">
+                        {/* Categories shelf */}
+                        <div className="w-full md:w-56 shrink-0">
+                            <div className="bg-slate-850 rounded-2xl p-4 border border-slate-800 space-y-1">
+                                <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Filter Shelves</h3>
+                                {defaultGenres.map(g => (
+                                    <button key={g} onClick={() => setSelectedGenre(g)} className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition ${
+                                        selectedGenre === g ? 'bg-emerald-500/10 text-emerald-400 border-l-2 border-emerald-500' : 'text-slate-400 hover:bg-slate-800'
+                                    }`}>
+                                        {g}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Catalog display grid */}
+                        <div className="flex-1 space-y-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {filteredBooks.map(book => (
+                                    <div key={book.id} onClick={() => setSelectedBook(book)} className="bg-slate-850 border border-slate-800 rounded-xl p-4 flex flex-col justify-between h-44 hover:border-slate-700 transition cursor-pointer relative group">
+                                        {isAdmin && (
+                                            <button onClick={(e) => { e.stopPropagation(); deleteBook(book.id, book.title); }} className="absolute top-2 right-2 bg-rose-950/80 p-1.5 rounded-lg border border-rose-500/30 text-rose-400 z-10 opacity-80 hover:opacity-100">
+                                                🗑
+                                            </button>
+                                        )}
+                                        <div>
+                                            <span className="text-[9px] font-bold bg-slate-800 px-2 py-0.5 rounded text-emerald-400 uppercase tracking-wide">{book.genre}</span>
+                                            <h4 className="font-bold text-slate-100 mt-1 line-clamp-1 group-hover:text-emerald-400 transition-colors">{book.title}</h4>
+                                            <p className="text-xs text-slate-400 line-clamp-1">by {book.author}</p>
+                                            <p className="text-[11px] text-slate-500 mt-2 line-clamp-2">{book.description}</p>
+                                        </div>
+                                        <div className="flex items-center justify-between text-[10px] text-slate-500 border-t border-slate-800/60 pt-2 mt-2">
+                                            <span>Year: {book.year}</span>
+                                            <span className="text-emerald-400 font-bold">★ {book.rating}/5</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </main>
+
+                    {/* ADMIN PASSCODE MODAL */}
+                    {showAdminLogin && (
+                        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center p-4 z-50">
+                            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl w-full max-w-sm relative shadow-2xl">
+                                <h3 className="text-lg font-bold">Admin Portal Login</h3>
+                                <p className="text-xs text-slate-400 mt-1 mb-4">Enter standard platform code to unlock book management actions.</p>
+                                <form onSubmit={handleAdminVerify} className="space-y-4">
+                                    <input type="password" placeholder="Passcode (ab7admin)" value={passcodeInput} onChange={e => setPasscodeInput(e.target.value)} className="w-full px-3 py-2 bg-slate-850 border border-slate-750 rounded-xl text-sm text-slate-100 focus:outline-none" />
+                                    <div className="flex gap-2">
+                                        <button type="button" onClick={() => setShowAdminLogin(false)} className="flex-1 bg-slate-800 py-2 rounded-xl text-xs font-semibold">Cancel</button>
+                                        <button type="submit" className="flex-1 bg-emerald-500 text-slate-950 py-2 rounded-xl text-xs font-bold">Unlock</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* FILE ATTACHMENT BULK IMPORTER MODAL */}
+                    {showImporterModal && (
+                        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
+                            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl w-full max-w-xl relative shadow-2xl my-8">
+                                <h3 className="text-lg font-bold">Bulk Book Importer</h3>
+                                <p className="text-xs text-slate-400 mt-0.5 mb-4">Attach a book configuration template data file directly from your mobile local storage.</p>
+                                
+                                <div className="space-y-4">
+                                    <div className="border-2 border-dashed border-slate-700 hover:border-emerald-500 transition rounded-xl p-6 text-center bg-slate-850/50 relative">
+                                        <input type="file" accept=".json,.csv" onChange={handleFileUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                                        <div className="text-xs space-y-1">
+                                            <p className="text-slate-300 font-bold">📎 Tap to attach document file</p>
+                                            <p className="text-slate-500">Supports (.json) array or spreadsheet layouts (.csv)</p>
+                                        </div>
+                                    </div>
+
+                                    {fileName && <p className="text-xs text-emerald-400 font-mono bg-emerald-950/30 p-2 rounded-xl border border-emerald-500/20">Selected: {fileName}</p>}
+                                    {errorLog && <p className="text-xs text-rose-400 bg-rose-950/30 p-2 rounded-xl border border-rose-500/20">{errorLog}</p>}
+
+                                    {parsedBooks.length > 0 && (
+                                        <div className="space-y-2">
+                                            <h4 className="text-xs font-bold text-slate-400">Preview Data Pack entries ({parsedBooks.length}):</h4>
+                                            <div className="max-h-40 overflow-y-auto border border-slate-800 rounded-xl divide-y divide-slate-800 text-xs bg-slate-950/30">
+                                                {parsedBooks.map((pb, idx) => (
+                                                    <div key={idx} className="p-2 flex justify-between gap-4">
+                                                        <span className="font-semibold text-slate-200 line-clamp-1">{pb.title}</span>
+                                                        <span className="text-slate-500 shrink-0">{pb.author}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="flex gap-2 pt-2 border-t border-slate-800">
+                                        <button type="button" onClick={() => { setShowImporterModal(false); setParsedBooks([]); setFileName(''); }} className="flex-1 bg-slate-800 py-2.5 rounded-xl text-xs font-semibold">Close</button>
+                                        <button type="button" disabled={parsedBooks.length === 0} onClick={saveImportedBooks} className="flex-1 bg-emerald-500 disabled:bg-slate-800 text-slate-950 disabled:text-slate-600 py-2.5 rounded-xl text-xs font-bold">
+                                            Publish Batch to Shelf
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* DETAILED MODAL PREVIEW */}
+                    {selectedBook && (
+                        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center p-4 z-50">
+                            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl w-full max-w-md relative shadow-2xl space-y-3">
+                                <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full text-emerald-400 uppercase tracking-wider">{selectedBook.genre}</span>
+                                <h3 className="text-xl font-black text-slate-100">{selectedBook.title}</h3>
+                                <p className="text-xs text-emerald-400 font-medium">By {selectedBook.author} (Published: {selectedBook.year})</p>
+                                <p className="text-xs text-slate-300 leading-relaxed bg-slate-850 p-3 rounded-xl border border-slate-800">{selectedBook.description}</p>
+                                <div className="text-xs text-slate-500 flex justify-between items-center pt-2">
+                                    <span>Rating Metric: <strong className="text-emerald-400">★ {selectedBook.rating}/5</strong></span>
+                                    <button onClick={() => setSelectedBook(null)} className="bg-slate-800 px-4 py-1.5 rounded-xl font-semibold text-slate-200">Close</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = Scrooge = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
